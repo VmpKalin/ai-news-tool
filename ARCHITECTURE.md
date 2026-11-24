@@ -1,33 +1,33 @@
-# Архітектура News Digest Bot
+# News Digest Bot Architecture
 
-Документ описує, як побудований проект, які є компоненти, як між ними ходять дані, і що саме відбувається від запуску daemon'а до отримання поста в Telegram.
-
----
-
-## 1. Що це таке
-
-Довгоживучий daemon на Node.js + TypeScript, який:
-
-1. Раз на день (за крон-розкладом) тягне свіжі новини з Inoreader
-2. Векторизує їх через Voyage AI embeddings
-3. Шукає найрелевантніші для користувача через косинусну схожість з профілем інтересів
-4. Перекладає top-K українською через Claude
-5. Генерує короткий дайджест українською через Claude
-6. Шле кожну новину окремим повідомленням у Telegram з інтерактивними кнопками
-7. Обробляє callback'и від кнопок: глибокий аналіз, генерація поста у стилі користувача, видалення
-
-Поряд з цим piece крутиться HTTP сервер з health/docs/manual-trigger endpoint'ами і Telegraf бот, який слухає callback_query.
+This document describes how the project is built, what components it has, how data flows between them, and what exactly happens from starting the daemon to receiving a post in Telegram.
 
 ---
 
-## 2. Високорівнева діаграма
+## 1. What it is
+
+A long-lived daemon on Node.js + TypeScript that:
+
+1. Once a day (on a cron schedule) pulls fresh news from Inoreader
+2. Vectorizes it via Voyage AI embeddings
+3. Finds the items most relevant to the user via cosine similarity with the interest profile
+4. Translates the top-K into Ukrainian via Claude
+5. Generates a short digest in Ukrainian via Claude
+6. Sends each news item as a separate Telegram message with interactive buttons
+7. Handles button callbacks: deep analysis, generating a post in the user's style, deletion
+
+Alongside this piece runs an HTTP server with health/docs/manual-trigger endpoints and a Telegraf bot that listens for callback_query.
+
+---
+
+## 2. High-level diagram
 
 ```
                             ┌───────────────────┐
                             │    Daemon process │
                             │    (src/index.ts) │
                             └─────────┬─────────┘
-                                      │ запускає 3 підсистеми
+                                      │ starts 3 subsystems
           ┌───────────────────────────┼───────────────────────────┐
           │                           │                           │
           ▼                           ▼                           ▼
@@ -39,7 +39,7 @@
           ▼                           ▼                             ▼
    ┌─────────────────────────────────────────────────────────┐     ┌──────────────────┐
    │              runOnce(pipelineRunner)                    │     │ CallbackHandler  │
-   │              (src/runState.ts — мutex)                  │     │ deep / post / del│
+   │              (src/runState.ts — mutex)                  │     │ deep / post / del│
    └──────────────────────┬──────────────────────────────────┘     └──────┬──────────┘
                           │                                               │
                           ▼                                               │
@@ -56,122 +56,122 @@
                    └─────────────┘
 ```
 
-Три підсистеми (Scheduler, HttpServer, TelegramDelivery) працюють незалежно. Pipeline виконується через спільний mutex (`runState.runOnce`), тому крон і HTTP не зіштовхуються. CallbackHandler читає зі `ArticleStore` незалежно від pipeline.
+The three subsystems (Scheduler, HttpServer, TelegramDelivery) work independently. The pipeline runs through a shared mutex (`runState.runOnce`), so cron and HTTP do not collide. CallbackHandler reads from `ArticleStore` independently of the pipeline.
 
 ---
 
-## 3. Структура файлів
+## 3. File structure
 
 ```
 src/
-├── config.ts                      # env-змінні, fail-fast валідація, typed AppConfig
-├── index.ts                       # entry point: стартує всі підсистеми, graceful shutdown
-├── pipeline.ts                    # оркестратор усіх кроків обробки новин
+├── config.ts                      # env variables, fail-fast validation, typed AppConfig
+├── index.ts                       # entry point: starts all subsystems, graceful shutdown
+├── pipeline.ts                    # orchestrator of all news processing steps
 ├── runState.ts                    # in-memory mutex + lastRun + latestDigest
-├── scheduler.ts                   # обгортка над node-cron
+├── scheduler.ts                   # wrapper around node-cron
 ├── server.ts                      # HTTP API (native node:http)
 ├── docs.ts                        # OpenAPI spec + Scalar HTML
 │
 ├── models/
-│   └── NewsItem.ts                # інтерфейси: NewsItem, NewsItemWithVector, ScoredNewsItem
+│   └── NewsItem.ts                # interfaces: NewsItem, NewsItemWithVector, ScoredNewsItem
 │
 ├── ingestion/
-│   ├── inoreaderFetcher.ts        # реальний Inoreader клієнт з auto-refresh токена
-│   ├── mockFetcher.ts             # читає data/mockNews.json (fallback, не в pipeline)
+│   ├── inoreaderFetcher.ts        # real Inoreader client with token auto-refresh
+│   ├── mockFetcher.ts             # reads data/mockNews.json (fallback, not in pipeline)
 │   └── embedder.ts                # Voyage AI embeddings, batch, document/query input_type
 │
 ├── retrieval/
-│   ├── userProfile.ts             # hardcoded текст інтересів + embedQuery helper
-│   └── searcher.ts                # cosine similarity, повертає top-K
+│   ├── userProfile.ts             # hardcoded interests text + embedQuery helper
+│   └── searcher.ts                # cosine similarity, returns top-K
 │
 ├── generation/
-│   ├── summarizer.ts              # Claude → загальний дайджест українською
-│   ├── articleTranslator.ts       # Claude → перекладає title+description на UK
-│   ├── articleAnalyzer.ts         # Claude → 4-секційний глибокий аналіз статті
-│   └── postGenerator.ts           # Claude → пост у стилі користувача з writingStyle.md
+│   ├── summarizer.ts              # Claude → overall digest in Ukrainian
+│   ├── articleTranslator.ts       # Claude → translates title+description to UK
+│   ├── articleAnalyzer.ts         # Claude → 4-section deep analysis of an article
+│   └── postGenerator.ts           # Claude → post in the user's style from writingStyle.md
 │
 ├── store/
 │   └── articleStore.ts            # Map<alias, NewsItem>, SHA-256 truncated alias
 │
 └── delivery/
-    ├── telegram.ts                # Telegraf v4 бот, sendDigest, 2-row keyboard
+    ├── telegram.ts                # Telegraf v4 bot, sendDigest, 2-row keyboard
     └── callbackHandler.ts         # routes deep / post / del, attaches reply keyboards
 
 data/
-├── mockNews.json                  # 10+ мок-новин для офлайн розробки
-└── writingStyle.md                # опис стилю користувача для PostGenerator
+├── mockNews.json                  # 10+ mock news items for offline development
+└── writingStyle.md                # description of the user's style for PostGenerator
 
-docs/ (нема — документація в корені)
+docs/ (none — documentation is in the root)
 
-ARCHITECTURE.md                    # цей файл
-CLAUDE.md                          # правила проекту + progress log
-.env.example                       # шаблон усіх env-змінних
+ARCHITECTURE.md                    # this file
+CLAUDE.md                          # project rules + progress log
+.env.example                       # template of all env variables
 package.json
 tsconfig.json
 ```
 
 ---
 
-## 4. Життєвий цикл daemon'а
+## 4. Daemon lifecycle
 
-### 4.1 Запуск (`src/index.ts → main()`)
+### 4.1 Startup (`src/index.ts → main()`)
 
-1. **Валідація конфігу** — `import { config }` виконує `config.ts`, який викликає `requireEnv` для кожного обов'язкового поля. Якщо щось відсутнє — процес падає з помилкою ДО того, як щось стартує.
-2. **Інстанціація сервісів:**
-   - `ArticleStore` — порожня Map
-   - `ArticleAnalyzer` — Claude client для глибокого аналізу
-   - `PostGenerator` — Claude client для постів у стилі користувача
-   - `CallbackHandler` — тримає посилання на store, analyzer, postGenerator
-   - `TelegramDelivery` — Telegraf бот, реєструє `CallbackHandler.register(bot)` на `callback_query`
-   - `runner = createPipelineRunner({ store, telegram })` — closure, яка при виклику запускає `runPipeline(deps)`
-   - `Scheduler` — отримує runner у конструкторі
-   - `HttpServer` — отримує runner і scheduler в options
-3. **Старт підсистем (послідовно):**
-   - `await telegram.launch()` — запускає long polling, перевіряє через `getMe()` що бот валідний
-   - `scheduler.start()` — реєструє cron task (node-cron сам тримає таймер)
-   - `await server.start()` — слухає порт
-4. **Реєстрація signal handlers** — `SIGTERM` і `SIGINT` через `process.once` (один раз через `shutdown()`, повторні ^C через `process.on` роблять force-exit).
-5. **Daemon готовий** — процес чекає event'ів: крон-тіків, HTTP запитів, callback_query.
+1. **Config validation** — `import { config }` executes `config.ts`, which calls `requireEnv` for every required field. If anything is missing, the process fails with an error BEFORE anything starts.
+2. **Service instantiation:**
+   - `ArticleStore` — an empty Map
+   - `ArticleAnalyzer` — Claude client for deep analysis
+   - `PostGenerator` — Claude client for posts in the user's style
+   - `CallbackHandler` — holds references to store, analyzer, postGenerator
+   - `TelegramDelivery` — Telegraf bot, registers `CallbackHandler.register(bot)` on `callback_query`
+   - `runner = createPipelineRunner({ store, telegram })` — a closure that runs `runPipeline(deps)` when called
+   - `Scheduler` — receives the runner in its constructor
+   - `HttpServer` — receives the runner and scheduler in options
+3. **Subsystem start (sequential):**
+   - `await telegram.launch()` — starts long polling, checks via `getMe()` that the bot is valid
+   - `scheduler.start()` — registers the cron task (node-cron keeps the timer itself)
+   - `await server.start()` — listens on the port
+4. **Signal handler registration** — `SIGTERM` and `SIGINT` via `process.once` (once through `shutdown()`; repeated ^C via `process.on` does a force-exit).
+5. **Daemon ready** — the process waits for events: cron ticks, HTTP requests, callback_query.
 
-### 4.2 Робота (event-driven)
+### 4.2 Operation (event-driven)
 
-Між запуском і shutdown daemon не робить нічого "сам по собі". Все — реакція на:
+Between startup and shutdown the daemon does nothing "by itself". Everything is a reaction to:
 
-- **Cron tick** → `Scheduler` викликає `runOnce(runner)`
-- **HTTP `POST /digest/run`** → `HttpServer` викликає `runOnce(this.options.runner)`
-- **Telegram callback_query** → `CallbackHandler.handle(ctx)` розгалужує за `data`
+- **Cron tick** → `Scheduler` calls `runOnce(runner)`
+- **HTTP `POST /digest/run`** → `HttpServer` calls `runOnce(this.options.runner)`
+- **Telegram callback_query** → `CallbackHandler.handle(ctx)` branches on `data`
 
 ### 4.3 Shutdown
 
-Принцип: нічого не втратити, нічого не залишити висіти.
+Principle: lose nothing, leave nothing hanging.
 
 ```
-SIGTERM/SIGINT (перший раз)
+SIGTERM/SIGINT (first time)
     ↓
-telegram.stop(signal)          ← зупиняє long polling бота
+telegram.stop(signal)          ← stops the bot's long polling
     ↓
 scheduler.stop()               ← task.stop() + task.destroy()
     ↓
-while (runState.isRunning)     ← чекає, поки поточний pipeline добіжить
-    ↓  (до 30 секунд)
-server.stop()                  ← close() + closeAllConnections() щоб
-    ↓                            примусово розірвати keep-alive сокети
+while (runState.isRunning)     ← waits for the current pipeline to finish
+    ↓  (up to 30 seconds)
+server.stop()                  ← close() + closeAllConnections() to
+    ↓                            forcibly break keep-alive sockets
 process.exit(0)
 
-SIGINT другий раз → process.exit(130)  ← force-exit, якщо застряг
+SIGINT second time → process.exit(130)  ← force-exit if stuck
 ```
 
-`closeAllConnections()` критичний: без нього `server.close()` зависає, якщо хтось тримає keep-alive з'єднання (напр. відкритий `/docs` у браузері).
+`closeAllConnections()` is critical: without it `server.close()` hangs if someone holds a keep-alive connection (e.g. `/docs` open in a browser).
 
 ---
 
-## 5. Pipeline (покроково)
+## 5. Pipeline (step by step)
 
 `src/pipeline.ts → runPipeline(deps: { store, telegram })`
 
 ```
 Step 1: fetch           InoreaderFetcher.fetch()
-                        └→ GET /stream/contents/... з Bearer токеном
+                        └→ GET /stream/contents/... with a Bearer token
                         └→ 401? → POST /oauth2/token → retry
                         └→ map JSON → NewsItem[] (strip HTML)
 
@@ -181,69 +181,69 @@ Step 2: embed (news)    Embedder.embedItems(items)
 
 Step 3: embed (profile) getUserProfileEmbedding(embedder)
                         └→ embedder.embedQuery(USER_PROFILE_TEXT)
-                        └→ input_type=query (асиметричні ембединги Voyage)
+                        └→ input_type=query (asymmetric Voyage embeddings)
                         └→ number[]
 
 Step 4: search          Searcher.search(vectorized, profileVec)
-                        └→ для кожного item рахує cosine similarity
-                        └→ сортує спадно, повертає top-K (default K=5)
+                        └→ computes cosine similarity for each item
+                        └→ sorts descending, returns top-K (default K=5)
                         └→ ScoredNewsItem[]
 
 Step 5: translate       ArticleTranslator.translateBatch(topItems)
-                        └→ Promise.allSettled — 5 паралельних Claude викликів
-                        └→ кожен: Claude повертає JSON {title, description}
-                        └→ якщо item fail'нув → fallback на оригінал
-                        └→ ScoredNewsItem[] (зі збереженим score завдяки generic)
+                        └→ Promise.allSettled — 5 parallel Claude calls
+                        └→ each: Claude returns JSON {title, description}
+                        └→ if an item failed → fallback to the original
+                        └→ ScoredNewsItem[] (score preserved thanks to the generic)
 
 Step 6: summarize       Summarizer.summarize(translated)
-                        └→ Claude з system prompt "ведучий дайджесту українською"
-                        └→ повертає готовий маркований список 8-10 bullets
+                        └→ Claude with system prompt "ведучий дайджесту українською" ("host of a digest in Ukrainian")
+                        └→ returns a ready bulleted list of 8-10 bullets
 
 Step 7: deliver         store.save(translated)
                         └→ Map<alias, NewsItem>, alias = SHA-256(id).slice(0,12)
 
                         telegram.sendDigest(translated)
-                        └→ для кожного item: bot.telegram.sendMessage з клавіатурою
-                        └→ 2 рядки: [Детальніше][Читати] / [Створити пост][Видалити]
+                        └→ for each item: bot.telegram.sendMessage with a keyboard
+                        └→ 2 rows: [Детальніше][Читати] / [Створити пост][Видалити] (Details, Read / Create post, Delete)
 
-return digest           ← pipeline повертає рядок summary
+return digest           ← pipeline returns the summary string
 ```
 
-**Чому переклад після searcher, а не до:**
-Embedding якість на оригінальній мові (переважно англ) краща, ніж на перекладі. User profile hardcoded теж англ. Якщо перекладати до embedder, то:
-- втрачається семантика (кальки, неточності перекладу)
-- асиметрія з user profile погіршує retrieval
-- марно переклали б N items, а використаємо тільки top-K
+**Why translation comes after the searcher, not before:**
+Embedding quality in the original language (mostly English) is better than on a translation. The user profile is also hardcoded in English. If we translated before the embedder:
+- semantics would be lost (calques, translation inaccuracies)
+- asymmetry with the user profile would degrade retrieval
+- we would translate N items for nothing while using only top-K
 
-Переклад після searcher → перекладаємо тільки top-K (5), що дешевше і точніше.
+Translation after the searcher → we translate only top-K (5), which is cheaper and more accurate.
 
-**Чому generic `translate<T extends NewsItem>`:**
-`ScoredNewsItem` extends `NewsItem` з додатковим полем `score`. Без generic'а TS втрачає тип після translate і summarizer не може прийняти результат. Generic гарантує: якщо зайшло `ScoredNewsItem[]` — вийшло `ScoredNewsItem[]` зі всіма полями.
+**Why the generic `translate<T extends NewsItem>`:**
+`ScoredNewsItem` extends `NewsItem` with an additional `score` field. Without the generic, TS loses the type after translate and the summarizer cannot accept the result. The generic guarantees: if `ScoredNewsItem[]` went in, `ScoredNewsItem[]` comes out with all fields.
 
 ---
 
-## 6. Telegram інтерактивність
+## 6. Telegram interactivity
 
-### 6.1 Формат повідомлення (кожна новина)
+### 6.1 Message format (each news item)
 
 ```
-🗞 *Заголовок*
+🗞 *Title*
 
-Опис статті, 1-2 речення.
+Article description, 1-2 sentences.
 
-📌 Джерело · 2 год тому
+📌 Source · 2 год тому
 
 [🔍 Детальніше]    [🌐 Читати]
 [✍️ Створити пост] [🗑 Видалити]
 ```
 
-Parsing: `parse_mode: 'Markdown'`. Спецсимволи (`_*\`[`) екрануються через `escapeMd()`.
-Time ago: спрощені UA скорочення (`хв` / `год` / `дн`), без повного відмінювання.
-Link preview: вимкнено (`link_preview_options.is_disabled: true`) щоб не дублювати URL з кнопки.
+Parsing: `parse_mode: 'Markdown'`. Special characters (`_*\`[`) are escaped via `escapeMd()`.
+Time ago: simplified UA abbreviations (`хв` (min) / `год` (h) / `дн` (d)), without full declension.
+Link preview: disabled (`link_preview_options.is_disabled: true`) so as not to duplicate the URL from the button.
 
 ### 6.2 Callback routing
 
-Telegraf шле `bot.on('callback_query', ...)` → `CallbackHandler.handle(ctx)`:
+Telegraf sends `bot.on('callback_query', ...)` → `CallbackHandler.handle(ctx)`:
 
 ```
 callback.data
@@ -253,8 +253,8 @@ callback.data
     │
     ├── "deep:a1b2c3d4..."  → handleDeep(alias)
     │                         └→ store.getByAlias(alias) → article
-    │                         └→ answerCbQuery("⏳ Готую аналіз...")
-    │                         └→ analyzer.analyze(article) → Claude 4-секційний аналіз
+    │                         └→ answerCbQuery("⏳ Готую аналіз...")  (Preparing analysis...)
+    │                         └→ analyzer.analyze(article) → Claude 4-section analysis
     │                         └→ ctx.reply(analysis, {
     │                               parse_mode: 'Markdown',
     │                               reply_markup: [[Створити пост][Видалити]]
@@ -262,10 +262,10 @@ callback.data
     │
     └── "post:a1b2c3d4..."  → handlePost(alias)
                               └→ store.getByAlias(alias) → article
-                              └→ answerCbQuery("✍️ Пишу пост у твоєму стилі...")
+                              └→ answerCbQuery("✍️ Пишу пост у твоєму стилі...")  (Writing a post in your style...)
                               └→ postGenerator.generate(article)
-                                 ├→ loadStyle() — читає data/writingStyle.md на кожен запит
-                                 └→ Claude з system prompt що містить стиль
+                                 ├→ loadStyle() — reads data/writingStyle.md on every request
+                                 └→ Claude with a system prompt containing the style
                               └→ ctx.reply(post, {
                                     reply_markup: [[Видалити]]
                                  })
@@ -273,39 +273,39 @@ callback.data
 
 ### 6.3 Article alias
 
-**Проблема:** Inoreader ID має формат `tag:google.com,2005:reader/item/00000005add63c0c` — це 50+ chars. Разом з префіксом `deep:` вилазить за 64-байтний ліміт Telegram callback_data.
+**Problem:** An Inoreader ID has the format `tag:google.com,2005:reader/item/00000005add63c0c` — that is 50+ chars. Together with the `deep:` prefix it exceeds Telegram's 64-byte callback_data limit.
 
-**Рішення:** `articleAlias(id)` в `articleStore.ts` — SHA-256 від повного ID, truncated до 12 hex-символів. `deep:a1b2c3d4e5f6` = 17 байт. Детермінований, тому той самий item.id дає той самий alias навіть після рестарту (доки store живий).
+**Solution:** `articleAlias(id)` in `articleStore.ts` — SHA-256 of the full ID, truncated to 12 hex characters. `deep:a1b2c3d4e5f6` = 17 bytes. Deterministic, so the same item.id gives the same alias even after a restart (as long as the store is alive).
 
-**Що стається зі старими кнопками після рестарту процесу:**
-- `del` працює (не потребує store)
-- `deep:...` і `post:...` → `getByAlias` повертає `null` → callback відповідає "⚠️ Стаття більше недоступна"
+**What happens to old buttons after a process restart:**
+- `del` works (does not need the store)
+- `deep:...` and `post:...` → `getByAlias` returns `null` → the callback replies "⚠️ Стаття більше недоступна" (Article is no longer available)
 
 ---
 
 ## 7. HTTP API
 
-Native `node:http` server, якісь if/else routing без framework'ів.
+Native `node:http` server, some if/else routing without frameworks.
 
-| Метод | Path             | Опис                                     |
+| Method | Path             | Description                              |
 |-------|------------------|------------------------------------------|
-| GET   | `/health`        | Статус daemon'а, lastRun, nextRun        |
-| POST  | `/digest/run`    | Мануально тригернути pipeline            |
-| GET   | `/digest/latest` | Останній згенерований дайджест (рядок)   |
+| GET   | `/health`        | Daemon status, lastRun, nextRun          |
+| POST  | `/digest/run`    | Manually trigger the pipeline            |
+| GET   | `/digest/latest` | Last generated digest (string)           |
 | GET   | `/openapi.json`  | OpenAPI 3.0.3 spec                       |
-| GET   | `/docs`          | Scalar API Reference UI (HTML з CDN)     |
+| GET   | `/docs`          | Scalar API Reference UI (HTML from CDN)  |
 
-### 7.1 `POST /digest/run` — детально
+### 7.1 `POST /digest/run` — in detail
 
 ```
 HTTP request
     ↓
-checkAuth(req)           ← якщо TRIGGER_TOKEN set, вимагає Authorization: Bearer
+checkAuth(req)           ← if TRIGGER_TOKEN is set, requires Authorization: Bearer
     ↓
-runOnce(this.options.runner)   ← mutex з runState.ts
+runOnce(this.options.runner)   ← mutex from runState.ts
     ↓
     ├── isRunning? → 409 { error: "already_running" }
-    └── не running → запускає runner(), чекає
+    └── not running → starts runner(), waits
             ↓
             └── ok → 202 { status: "ok", digest: "..." }
             └── error → 500 { error: "pipeline_failed", message: "..." }
@@ -313,76 +313,76 @@ runOnce(this.options.runner)   ← mutex з runState.ts
 
 ### 7.2 Auth
 
-Опціональний bearer token. Якщо `TRIGGER_TOKEN=` порожній в `.env` → auth відключений (для localhost/dev). Якщо заданий → `Authorization: Bearer <token>` обов'язковий на `POST /digest/run`. Інші endpoint'и (`/health`, `/docs`) завжди відкриті.
+Optional bearer token. If `TRIGGER_TOKEN=` is empty in `.env` → auth is disabled (for localhost/dev). If set → `Authorization: Bearer <token>` is required on `POST /digest/run`. The other endpoints (`/health`, `/docs`) are always open.
 
-### 7.3 Документація
+### 7.3 Documentation
 
-- **`GET /openapi.json`** — віддає `openApiSpec` object з `src/docs.ts` як JSON
-- **`GET /docs`** — віддає HTML сторінку з `<script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference">` який підтягує `/openapi.json` і рендерить UI
+- **`GET /openapi.json`** — serves the `openApiSpec` object from `src/docs.ts` as JSON
+- **`GET /docs`** — serves an HTML page with `<script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference">`, which pulls in `/openapi.json` and renders the UI
 
-Нуль npm залежностей для UI. Працює тільки при наявності інтернет на клієнті (CDN).
+Zero npm dependencies for the UI. Works only if the client has internet access (CDN).
 
 ---
 
-## 8. Конфігурація
+## 8. Configuration
 
-Усе йде через `src/config.ts` → typed `AppConfig` object. Валідація на старті, fail-fast.
+Everything goes through `src/config.ts` → typed `AppConfig` object. Validation at startup, fail-fast.
 
-### 8.1 Обов'язкові змінні
+### 8.1 Required variables
 
-| Змінна                    | Для чого                                   |
+| Variable                  | Purpose                                    |
 |---------------------------|--------------------------------------------|
 | `ANTHROPIC_API_KEY`       | Claude API (summarize, translate, analyze, post) |
 | `VOYAGE_API_KEY`          | Voyage AI embeddings                       |
 | `INOREADER_APP_ID`        | OAuth client id                            |
 | `INOREADER_APP_SECRET`    | OAuth client secret                        |
-| `INOREADER_ACCESS_TOKEN`  | Початковий токен (auto-refresh в пам'яті) |
-| `INOREADER_REFRESH_TOKEN` | Refresh токен                              |
-| `TELEGRAM_BOT_TOKEN`      | Токен бота від @BotFather                  |
-| `TELEGRAM_CHAT_ID`        | Куди слати дайджест (число або @channel)   |
-| `TOP_K`                   | Скільки топ-новин брати (типово 5)         |
+| `INOREADER_ACCESS_TOKEN`  | Initial token (auto-refresh in memory)     |
+| `INOREADER_REFRESH_TOKEN` | Refresh token                              |
+| `TELEGRAM_BOT_TOKEN`      | Bot token from @BotFather                  |
+| `TELEGRAM_CHAT_ID`        | Where to send the digest (number or @channel) |
+| `TOP_K`                   | How many top news items to take (default 5) |
 
-### 8.2 Опціональні з fallback
+### 8.2 Optional with fallback
 
-| Змінна           | Default           | Опис                          |
+| Variable         | Default           | Description                   |
 |------------------|-------------------|-------------------------------|
-| `PORT`           | `3000`            | HTTP сервер                   |
-| `CRON_SCHEDULE`  | `0 8 * * *`       | Щодня о 08:00                 |
-| `TZ`             | `Europe/Kyiv`     | Часовий пояс крону            |
-| `TRIGGER_TOKEN`  | — (null)          | Якщо заданий — вмикає auth    |
+| `PORT`           | `3000`            | HTTP server                   |
+| `CRON_SCHEDULE`  | `0 8 * * *`       | Daily at 08:00                |
+| `TZ`             | `Europe/Kyiv`     | Cron time zone                |
+| `TRIGGER_TOKEN`  | — (null)          | If set, enables auth          |
 
-### 8.3 Жорстко прошиті
+### 8.3 Hardcoded
 
-| Поле              | Значення                |
+| Field             | Value                   |
 |-------------------|-------------------------|
 | `embeddingModel`  | `voyage-3-lite`         |
 | `summaryModel`    | `claude-sonnet-4-5`     |
 
 ---
 
-## 9. State і persistence
+## 9. State and persistence
 
-**Короткий варіант: усе в пам'яті. Нічого не персистимо на диск.**
+**Short version: everything is in memory. We persist nothing to disk.**
 
-| Що                  | Де                          | Що з цим при рестарті           |
+| What                | Where                       | What happens on restart         |
 |---------------------|-----------------------------|---------------------------------|
-| `ArticleStore`      | `Map<alias, NewsItem>`      | Втрачається → старі кнопки deep/post не працюють |
-| `runState`          | module-level змінні         | Втрачається → lastRun = null     |
-| `latestDigest`      | module-level змінна         | Втрачається → 404 на /digest/latest |
-| Inoreader токени    | `InoreaderFetcher.accessToken` | Втрачається → наступний запит падає 401, робить refresh з env токенів |
-| `writingStyle.md`   | Файл                        | Зберігається, читається на кожен `post:` callback |
-| `mockNews.json`     | Файл                        | Зберігається (не використовується в pipeline) |
+| `ArticleStore`      | `Map<alias, NewsItem>`      | Lost → old deep/post buttons do not work |
+| `runState`          | module-level variables      | Lost → lastRun = null            |
+| `latestDigest`      | module-level variable       | Lost → 404 on /digest/latest     |
+| Inoreader tokens    | `InoreaderFetcher.accessToken` | Lost → the next request fails with 401, refreshes using the env tokens |
+| `writingStyle.md`   | File                        | Preserved, read on every `post:` callback |
+| `mockNews.json`     | File                        | Preserved (not used in the pipeline) |
 
-**Наслідки:**
-- Рестарт процесу = "все заново". Кнопки на старих Telegram-повідомленнях стають частково неробочими (крім `del`).
-- Якщо Inoreader повертає новий refresh_token після використання старого (OAuth specs дозволяють), після рестарту daemon буде йти зі старими env токенами і при наступному 401 знову оновлювати.
-- Якщо потрібен persistence — додати SQLite або JSON-file store у `articleStore.ts` (~30 рядків) і окремо для runState. Поки YAGNI.
+**Consequences:**
+- Process restart = "everything from scratch". Buttons on old Telegram messages become partially non-functional (except `del`).
+- If Inoreader returns a new refresh_token after the old one is used (OAuth specs allow it), after a restart the daemon will use the old env tokens and refresh again on the next 401.
+- If persistence is needed, add SQLite or a JSON-file store in `articleStore.ts` (~30 lines) and separately for runState. YAGNI for now.
 
 ---
 
 ## 10. Mutex (`runState.ts`)
 
-Критична частина: крон і HTTP manual trigger обидва хочуть запускати pipeline. Паралельний запуск = подвійні API виклики, подвійні повідомлення в Telegram, race condition на store.
+Critical part: cron and the HTTP manual trigger both want to run the pipeline. A parallel run = duplicate API calls, duplicate Telegram messages, a race condition on the store.
 
 ```typescript
 // runState.ts (спрощено)
@@ -403,15 +403,15 @@ export async function runOnce(runner: () => Promise<string>): Promise<RunResult>
 }
 ```
 
-І крон, і HTTP викликають `runOnce(runner)`. Якщо запускається повторно — отримують `already_running`, не запускають нічого.
+Both cron and HTTP call `runOnce(runner)`. If it is started again, they get `already_running` and start nothing.
 
-`node-cron` v4 сам підтримує `noOverlap: true`, але це захищає тільки від самого себе (якщо попередній cron tick ще крутиться). `runOnce` — ширша гарантія через обидва entry point'и.
+`node-cron` v4 itself supports `noOverlap: true`, but that only protects against itself (if the previous cron tick is still running). `runOnce` is a broader guarantee across both entry points.
 
 ---
 
-## 11. Graceful shutdown (детально)
+## 11. Graceful shutdown (in detail)
 
-Мета: при SIGTERM/SIGINT не зламати поточний pipeline, не втратити з'єднань, не залишити підвисаючих handle'ів.
+Goal: on SIGTERM/SIGINT, do not break the current pipeline, do not lose connections, do not leave dangling handles.
 
 ```typescript
 const shutdown = async (signal: string) => {
@@ -440,19 +440,19 @@ process.on('SIGINT', () => shuttingDown && process.exit(130));   // повтор
 process.on('SIGTERM', () => shuttingDown && process.exit(143));
 ```
 
-**Чому `process.once` + `process.on` одночасно:** `once` гарантує, що shutdown виконається тільки один раз. Додатковий `on` ловить повторні сигнали і робить force-exit якщо daemon застряг на pipeline > 30 сек.
+**Why `process.once` + `process.on` together:** `once` guarantees that shutdown runs only once. The additional `on` catches repeated signals and does a force-exit if the daemon is stuck on the pipeline for > 30 sec.
 
-**Чому `server.closeAllConnections()`:** `close()` сам по собі чекає поки всі keep-alive з'єднання завершаться природно. Якщо `/docs` був відкритий у браузері, це може тривати нескінченно. `closeAllConnections()` примусово розриває їх, і `close()` резолвиться одразу.
+**Why `server.closeAllConnections()`:** `close()` by itself waits until all keep-alive connections end naturally. If `/docs` was open in a browser, this can last forever. `closeAllConnections()` forcibly breaks them, and `close()` resolves immediately.
 
 ---
 
-## 12. Обробка помилок
+## 12. Error handling
 
-**Принцип:** жодна помилка не має крашити daemon. Все ловиться, логується з контекстом, і або перетворюється на user-friendly повідомлення, або повертає fallback.
+**Principle:** no error should crash the daemon. Everything is caught, logged with context, and either turned into a user-friendly message or returns a fallback.
 
-### 12.1 Типізовані custom errors
+### 12.1 Typed custom errors
 
-Кожен сервіс визначає свій error type:
+Each service defines its own error type:
 - `InoreaderFetcherError`
 - `EmbedderError`
 - `SummarizerError`
@@ -462,101 +462,101 @@ process.on('SIGTERM', () => shuttingDown && process.exit(143));
 - `TelegramDeliveryError`
 - `MockFetcherError`
 
-Усі extends `Error` зі `name` і опціональним `cause`. Дозволяють в catch блоках розрізняти "моя помилка vs unknown".
+All extend `Error` with `name` and an optional `cause`. They make it possible to distinguish "my error vs unknown" in catch blocks.
 
-### 12.2 Graceful degradation у pipeline
+### 12.2 Graceful degradation in the pipeline
 
-- `translator.translateBatch` — `Promise.allSettled`, item-level fallback на оригінал при fail
-- `telegram.sendDigest` — catch всередині циклу, якщо один item не відправився — решта все одно йдуть
-- `pipeline.ts` зовнішній try/catch — логує `[Pipeline] Failed after Xs` і кидає далі в runOnce
-- `runOnce` ловить все, записує у `lastRun.error`, повертає `{ status: 'error' }`
+- `translator.translateBatch` — `Promise.allSettled`, item-level fallback to the original on fail
+- `telegram.sendDigest` — catch inside the loop; if one item was not sent, the rest still go out
+- `pipeline.ts` outer try/catch — logs `[Pipeline] Failed after Xs` and rethrows to runOnce
+- `runOnce` catches everything, writes to `lastRun.error`, returns `{ status: 'error' }`
 
 ### 12.3 Callback handler
 
-- `handle()` обгорнутий у try/catch → `safeAnswer(ctx, '⚠️ Помилка обробки')`
-- `handleDeep` і `handlePost` окремо ловлять помилки Claude → відповідають "⚠️ Не вдалося згенерувати..."
-- `safeAnswer` ловить помилки `answerCbQuery` (Telegram може відхилити старий callback) щоб вони не каскадили
+- `handle()` is wrapped in try/catch → `safeAnswer(ctx, '⚠️ Помилка обробки')` (Processing error)
+- `handleDeep` and `handlePost` catch Claude errors separately → reply "⚠️ Не вдалося згенерувати..." (Failed to generate...)
+- `safeAnswer` catches `answerCbQuery` errors (Telegram may reject an old callback) so they do not cascade
 
 ### 12.4 Startup
 
-- `config.ts` валідація → fail fast, `process.exit(1)` до запуску підсистем
-- `telegram.launch()` падіння → `main().catch` → `process.exit(1)`
-- `server.start()` падіння → те саме
+- `config.ts` validation → fail fast, `process.exit(1)` before subsystems start
+- `telegram.launch()` failure → `main().catch` → `process.exit(1)`
+- `server.start()` failure → same
 
-Принцип: якщо щось обов'язкове зламалось на старті — падай голосно, не треба крутитись як zombie.
+Principle: if something required broke at startup, fail loudly; no need to keep running as a zombie.
 
 ---
 
 ## 13. Key decisions and trade-offs
 
-| Рішення                                 | Альтернатива                   | Чому так                                               |
+| Decision                                | Alternative                    | Why                                                    |
 |-----------------------------------------|--------------------------------|--------------------------------------------------------|
-| DI через closure (`createPipelineRunner`) | Class `Pipeline` з конструктором | Простіше, менше boilerplate, TS добре виводить типи    |
-| Native `node:http`                      | Express / Fastify              | 5 endpoint'ів не виправдовують framework               |
-| Scalar через CDN                        | Swagger UI self-hosted         | Нуль npm залежностей, сучасніший UI                    |
-| SHA-256 alias                           | Індексовані aliases            | Детермінований, виживає рестарт store                  |
-| Translate після searcher                 | Перекладати до embedder        | Економія токенів + краща якість retrieval              |
-| In-memory store                         | SQLite/JSON file               | YAGNI для поточного use case                          |
-| `noOverlap` + `runOnce` разом            | Тільки одне з них              | Belt-and-suspenders: noOverlap для cron, runOnce для обидвох entry points |
-| Markdown parse_mode                     | HTML / MarkdownV2              | Простіше escaping, спеці хочу візуально бачити `*bold*` |
-| `writingStyle.md` читається на кожен запит | Load once at startup         | User може ітерувати стиль без рестарту daemon'а         |
+| DI via closure (`createPipelineRunner`) | Class `Pipeline` with a constructor | Simpler, less boilerplate, TS infers types well   |
+| Native `node:http`                      | Express / Fastify              | 5 endpoints do not justify a framework                 |
+| Scalar via CDN                          | Swagger UI self-hosted         | Zero npm dependencies, more modern UI                  |
+| SHA-256 alias                           | Indexed aliases                | Deterministic, survives store restart                  |
+| Translate after searcher                | Translate before embedder      | Token savings + better retrieval quality               |
+| In-memory store                         | SQLite/JSON file               | YAGNI for the current use case                         |
+| `noOverlap` + `runOnce` together        | Only one of them               | Belt-and-suspenders: noOverlap for cron, runOnce for both entry points |
+| Markdown parse_mode                     | HTML / MarkdownV2              | Simpler escaping, specifically want to see `*bold*` visually |
+| `writingStyle.md` read on every request | Load once at startup           | User can iterate on style without restarting the daemon |
 
 ---
 
-## 14. Як додати нову функціональність
+## 14. How to add new functionality
 
-### 14.1 Новий тип callback (напр. "закладка")
+### 14.1 New callback type (e.g. "bookmark")
 
-1. У `telegram.ts` — додати кнопку в клавіатуру з `callback_data: 'bookmark:${alias}'`
-2. У `callbackHandler.ts` — додати гілку в `handle()` для `BOOKMARK_PREFIX`, написати `handleBookmark()`
-3. Якщо закладка персистентна — додати новий store (напр. `BookmarkStore`) або розширити `ArticleStore`
-4. Якщо потрібна нова залежність — інжектити через конструктор `CallbackHandler` → зробити update в `index.ts`
+1. In `telegram.ts` — add a button to the keyboard with `callback_data: 'bookmark:${alias}'`
+2. In `callbackHandler.ts` — add a branch in `handle()` for `BOOKMARK_PREFIX`, write `handleBookmark()`
+3. If the bookmark is persistent — add a new store (e.g. `BookmarkStore`) or extend `ArticleStore`
+4. If a new dependency is needed — inject it through the `CallbackHandler` constructor → update `index.ts`
 
-### 14.2 Новий HTTP endpoint
+### 14.2 New HTTP endpoint
 
-1. У `server.ts` → `handle()` — додати `if (method === 'GET' && path === '/something')`
-2. Написати `handleSomething()` метод
-3. Додати опис в `docs.ts` → `openApiSpec.paths`
-4. Якщо потрібен новий respons type — додати схему в `openApiSpec.components.schemas`
+1. In `server.ts` → `handle()` — add `if (method === 'GET' && path === '/something')`
+2. Write the `handleSomething()` method
+3. Add a description in `docs.ts` → `openApiSpec.paths`
+4. If a new response type is needed — add a schema in `openApiSpec.components.schemas`
 
-### 14.3 Новий крок у pipeline
+### 14.3 New pipeline step
 
-1. Написати сервіс (`src/generation/newService.ts` чи куди підходить)
-2. У `pipeline.ts` — інстанціювати всередині `runPipeline()`, додати `stepNStart` + log
-3. Передавати результат у наступний крок типобезпечно
-4. Якщо сервіс тримає стан між run'ами (рідко треба) — підняти в `index.ts` і передавати через `PipelineDeps`
+1. Write a service (`src/generation/newService.ts` or wherever fits)
+2. In `pipeline.ts` — instantiate inside `runPipeline()`, add `stepNStart` + log
+3. Pass the result to the next step in a type-safe way
+4. If the service keeps state between runs (rarely needed) — lift it to `index.ts` and pass through `PipelineDeps`
 
-### 14.4 Нова env-змінна
+### 14.4 New env variable
 
-1. У `config.ts` — додати поле в `AppConfig` і в `config` об'єкт через `requireEnv` або `optionalEnv`
-2. У `.env.example` — додати з коментарем
-3. Використовувати `config.newField` там де треба
+1. In `config.ts` — add a field to `AppConfig` and to the `config` object via `requireEnv` or `optionalEnv`
+2. In `.env.example` — add it with a comment
+3. Use `config.newField` where needed
 
 ---
 
-## 15. Корисні команди
+## 15. Useful commands
 
 ```bash
-# Dev (tsx, без build step)
+# Dev (tsx, no build step)
 npm run dev
 
 # Production build + run
 npm run build && npm start
 
-# Перевірка типів
+# Type check
 npm run build   # tsc strict
 
-# Мануально тригернути pipeline (без auth)
+# Manually trigger the pipeline (no auth)
 curl -X POST http://localhost:3000/digest/run
 
-# Мануально з auth
+# Manually with auth
 curl -X POST http://localhost:3000/digest/run \
   -H "Authorization: Bearer <TRIGGER_TOKEN>"
 
-# Подивитись стан
+# View state
 curl http://localhost:3000/health | jq
 
-# Відкрити Swagger-подібний UI
+# Open the Swagger-like UI
 open http://localhost:3000/docs
 ```
 
@@ -564,12 +564,12 @@ open http://localhost:3000/docs
 
 ## 16. TL;DR
 
-- Daemon запускає 3 підсистеми: cron scheduler, HTTP сервер, Telegram бот
+- The daemon starts 3 subsystems: cron scheduler, HTTP server, Telegram bot
 - Pipeline: Inoreader → Voyage embeddings → cosine search → Claude translate → Claude summarize → save + Telegram send
-- Кожна новина в Telegram = окреме повідомлення з 4 кнопками в 2 рядах
-- CallbackHandler обробляє `deep`, `post`, `del` — кожен з них або викликає Claude, або маніпулює повідомленням
-- Усе in-memory, нема БД
-- Mutex через `runState.runOnce` гарантує, що cron і HTTP trigger не зіштовхнуться
-- Graceful shutdown чекає поточний pipeline до 30 сек, повторний ^C робить force-exit
-- Конфігурація через `.env`, fail-fast валідація на старті
-- 0 npm залежностей для HTTP сервера і API docs, telegraf для бота, node-cron для розкладу
+- Each news item in Telegram = a separate message with 4 buttons in 2 rows
+- CallbackHandler handles `deep`, `post`, `del` — each either calls Claude or manipulates the message
+- Everything is in-memory, no DB
+- The mutex via `runState.runOnce` guarantees that cron and the HTTP trigger do not collide
+- Graceful shutdown waits for the current pipeline up to 30 sec, a repeated ^C does a force-exit
+- Configuration via `.env`, fail-fast validation at startup
+- 0 npm dependencies for the HTTP server and API docs, telegraf for the bot, node-cron for scheduling

@@ -21,10 +21,10 @@ Each Telegram message includes buttons for:
 
 | Button | Action |
 |---|---|
-| 🔍 Детальніше | Deep analysis via Claude (Що сталось / Чому важливо / Контекст / Наслідки) |
-| 🌐 Читати | Direct URL to original article |
-| ✍️ Створити пост | Generate a post in the user's personal writing style (reads `data/writingStyle.md` on each request) |
-| 🗑 Видалити | Delete the message |
+| 🔍 Детальніше (Details) | Deep analysis via Claude (Що сталось / Чому важливо / Контекст / Наслідки: What happened / Why it matters / Context / Consequences) |
+| 🌐 Читати (Read) | Direct URL to original article |
+| ✍️ Створити пост (Create post) | Generate a post in the user's personal writing style (reads `data/writingStyle.md` on each request) |
+| 🗑 Видалити (Delete) | Delete the message |
 
 After all article cards, a summary message is sent with numbered clickable headlines of all delivered items.
 
@@ -349,9 +349,9 @@ Each title is a clickable link to the original article.
 `data/writingStyle.md` is read fresh on every "Створити пост" callback — edit it without restarting the daemon.
 
 For best results:
-1. Describe your tone and approach in the "Тон та манера" section
-2. Paste 2-3 real posts you've written in the "Приклади моїх постів" section
-3. Adjust format rules in "Правила формату"
+1. Describe your tone and approach in the "Тон та манера" (Tone and manner) section
+2. Paste 2-3 real posts you've written in the "Приклади моїх постів" (Examples of my posts) section
+3. Adjust format rules in "Правила формату" (Format rules)
 
 The more concrete the samples, the closer Claude's output will match your voice.
 

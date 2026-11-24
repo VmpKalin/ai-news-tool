@@ -125,7 +125,7 @@ export class RssFetcher {
 - [x] `src/generation/articleTranslator.ts` — translates title+description to Ukrainian via Claude+JSON, generic batch with per-item fallback
 - [x] `src/generation/postGenerator.ts` — generates personal-style post using writingStyle.md (read on each request, no restart needed)
 - [x] `data/writingStyle.md` — user-editable voice/style config with sample posts
-- [x] `src/delivery/telegram.ts` — Telegraf v4 bot, 2-row keyboard: [Детальніше][Читати] / [Створити пост][Видалити], uses article alias
+- [x] `src/delivery/telegram.ts` — Telegraf v4 bot, 2-row keyboard: [Детальніше][Читати] / [Створити пост][Видалити] (Details, Read / Create post, Delete), uses article alias
 - [x] `src/delivery/callbackHandler.ts` — routes deep/post/del actions, attaches post+del buttons to analyzer reply, del-only on post reply
 - [x] `src/store/articleStore.ts` — Redis-backed async store, save/getByAlias/isAlreadySent/markAsSent, SHA-256 truncated alias
 - [x] `src/store/redisClient.ts` — ioredis v5 singleton with lazy connect, error handler, connectRedis/disconnectRedis helpers

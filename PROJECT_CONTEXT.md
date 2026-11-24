@@ -36,7 +36,7 @@ src/
 ├── generation/
 │   ├── summarizer.ts       # Claude: 8-10 bullet Ukrainian digest
 │   ├── articleTranslator.ts # Claude: title+desc → Ukrainian JSON, batch with per-item fallback
-│   ├── articleAnalyzer.ts   # Claude: 4-section deep analysis (Telegram "Детальніше")
+│   ├── articleAnalyzer.ts   # Claude: 4-section deep analysis (Telegram "Детальніше" (Details))
 │   └── postGenerator.ts    # Claude: personal post from writingStyle.md (read fresh each time)
 ├── delivery/
 │   ├── telegram.ts         # Telegraf bot: sendDigest, commands (/updates /status /help), inline KB
@@ -69,8 +69,8 @@ Cron tick / HTTP POST /digest/run / Telegram /updates
 ## Telegram Interaction
 
 Each article sent with 2-row inline keyboard:
-- Row 1: `[Детальніше]` (deep analysis via Claude) + `[Читати]` (URL)
-- Row 2: `[Створити пост]` (personal post via writingStyle.md) + `[Видалити]`
+- Row 1: `[Детальніше]` (Details; deep analysis via Claude) + `[Читати]` (Read; URL)
+- Row 2: `[Створити пост]` (Create post; personal post via writingStyle.md) + `[Видалити]` (Delete)
 
 After all articles: headlines summary (HTML links) with delete button.
 
@@ -196,7 +196,7 @@ Triggered by Telegram "Створити пост" button. Reads `data/writingSty
 - Без хештегів, якщо інакше не сказано у стилі
 ```
 
-**Default style** (if writingStyle.md missing): неформальний, прямий, розмовний, аналітичний, місцями жорсткий, без пафосу і кліше, 2-3 короткі абзаци, українська.
+**Default style** (if writingStyle.md missing): неформальний, прямий, розмовний, аналітичний, місцями жорсткий, без пафосу і кліше, 2-3 короткі абзаци, українська (informal, direct, conversational, analytical, harsh in places, no pathos or clichés, 2-3 short paragraphs, Ukrainian).
 
 **User message:** `Новина:\nЗаголовок: {title}\nОпис: {description}\nДжерело: {source}\n\nНапиши про це пост у моєму стилі.`
 

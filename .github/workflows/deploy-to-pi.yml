@@ -1,0 +1,55 @@
+---
+# Copied from pi-infra templates/app-trigger-deploy.yml.
+#
+# It does not deploy anything itself: it only asks the pi-infra repo to deploy
+# this project (repository_dispatch, type "deploy"). The deploy runs there, on
+# the self-hosted runner on the Pi.
+#
+# Set the two values under "env:" below, then add ONE secret to this repo:
+#
+#   PI_INFRA_DISPATCH_TOKEN
+#     Fine-grained personal access token
+#       Resource owner        : the owner of pi-infra
+#       Repository access     : Only select repositories -> pi-infra (nothing else)
+#       Repository permissions: Contents: Read and write
+#                               (Metadata: Read-only is added automatically)
+#     "Contents: write" is what the REST endpoint "Create a repository dispatch
+#     event" (POST /repos/{owner}/{repo}/dispatches) needs from a fine-grained
+#     token. Give it an expiry date and renew it; it can also push to pi-infra,
+#     so do not reuse it anywhere else.
+name: Deploy to Pi
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# The job uses only the PAT above; the built-in GITHUB_TOKEN gets no rights.
+permissions: {}
+
+env:
+  PI_INFRA_REPO: VmpKalin/pi-infra
+  PROJECT: rss-news-app # "name" of this project in pi-infra inventory/group_vars/all/vars.yml
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ask pi-infra to deploy this commit
+        env:
+          GH_TOKEN: ${{ secrets.PI_INFRA_DISPATCH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::secret PI_INFRA_DISPATCH_TOKEN is not set in this repository (see the comment at the top of this workflow)"
+            exit 1
+          fi
+          case "$PI_INFRA_REPO$PROJECT" in
+            *"<"*) echo "::error::replace the PI_INFRA_REPO and PROJECT placeholders in this workflow"; exit 1 ;;
+          esac
+          gh api --method POST "repos/$PI_INFRA_REPO/dispatches" \
+            -f event_type=deploy \
+            -f "client_payload[project]=$PROJECT" \
+            -f "client_payload[ref]=$GITHUB_SHA"
+          echo "Deploy of $PROJECT@$GITHUB_SHA requested: https://github.com/$PI_INFRA_REPO/actions/workflows/deploy.yml" >> "$GITHUB_STEP_SUMMARY"
